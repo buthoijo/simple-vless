@@ -74,5 +74,11 @@ then we log in to cloudflare, worker&page, add create application, deploy with g
 ubah / change / ganti di wrangler.toml , bagian name =  "simple-vless"
 
 ganti sesuai dengan nama repository milik anda.
+====================================
 
+> di package json, jika gagal deploy, lihat di log deploy, 
+> wrangler terbaru versi berapa, 
+> misal= 4.69.0 lalu  ubah di package.json jadi
+> "wrangler": "^4.169.0"
+> ulangi lagi deploy-nya.
 ====================================
