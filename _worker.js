@@ -174,7 +174,7 @@ function convertVlessToClashYaml(vlessUrl) {
     xhttp-opts:
       path: ${path}
       host: ${host}
-      mode: auto`;
+      mode: stream-one`;
     } else if (type === 'httpupgrade') {
         networkOpts = `    network: ws
     ws-opts:
@@ -244,8 +244,9 @@ async function getAllConfigVless(hostName) {
             } catch (e) {}
 
             const pathFixed = encodeURIComponent(path);
-            const vlessHttpUpgrade = `vless://legend@${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=httpupgrade&host=${hostName}&path=${pathFixed}#${isp} (${countryCode}) [HTTPUpgrade]`;
-            const vlessXhttp = `vless://legend@${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=xhttp&host=${hostName}&path=${pathFixed}&mode=auto#${isp} (${countryCode}) [XHTTP]`;
+                        const pathEd = encodeURIComponent(path + '?ed=2560');
+            const vlessHttpUpgrade = `vless://legend@${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=ws&host=${hostName}&path=${pathEd}#${isp} (${countryCode}) [WS-ED]`;
+                        const vlessXhttp = `vless://legend@${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=xhttp&host=${hostName}&path=${pathFixed}&mode=stream-one#${isp} (${countryCode}) [XHTTP]`;
             const vlessGrpc = `vless://legend@${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=grpc&serviceName=${path.replace('/', '')}&mode=gun#${isp} (${countryCode}) [gRPC]`;
             const vlessTls = `vless://legend@${hostName}:443?encryption=none&security=tls&sni=${hostName}&fp=randomized&type=ws&host=${hostName}&path=${pathFixed}#${isp} (${countryCode}) [WS-TLS]`;
             const vlessNtls = `vless://legend@${hostName}:80?path=${pathFixed}&security=none&encryption=none&host=${hostName}&fp=randomized&type=ws&sni=${hostName}#${isp} (${countryCode}) [WS-NTLS]`;
@@ -477,14 +478,19 @@ function createDnsStreamHandler(vlessResponseHeader, onDnsResponse) {
     return transformStream.writable.getWriter();
 }
 
-/* ---------- HANDLER XHTTP (STREAM-UP / AUTO MODE) ---------- */
+/* ---------- HANDLER XHTTP (ANTI-DEADLOCK STREAM-ONE) ---------- */
 
 async function vlessOverXhttpStreamHandler(request, activeProxyIP) {
+    if (!request.body) {
+        return new Response('Bad Request', { status: 400 });
+    }
+
     const { readable, writable } = new TransformStream();
     const writer = writable.getWriter();
     const reader = request.body.getReader();
 
     (async () => {
+        let tcpSocket = null;
         let tcpWriter = null;
         let dnsWriter = null;
         let isInitialized = false;
@@ -497,6 +503,7 @@ async function vlessOverXhttpStreamHandler(request, activeProxyIP) {
 
                 if (!isInitialized) {
                     isInitialized = true;
+                    const buffer = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
                     const {
                         hasError,
                         message,
@@ -505,37 +512,39 @@ async function vlessOverXhttpStreamHandler(request, activeProxyIP) {
                         rawDataIndex,
                         vlessVersion = new Uint8Array(),
                         isUDP,
-                    } = processVlessHeader(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+                    } = processVlessHeader(buffer);
 
                     if (hasError) throw new Error(message);
 
-                    const vlessResponseHeader = new Uint8Array([vlessVersion[0], 0]);
+                    const vlessResponseHeader = new Uint8Array([vlessVersion.at(0), 0]);
                     const rawClientData = value.slice(rawDataIndex);
+
+                    // LANGSUNG kirim header respons VLESS (2 byte:) agar Cloudflare segera mengirim HTTP 200 OK ke klien!
+                    await writer.write(vlessResponseHeader);
 
                     if (isUDP) {
                         if (portRemote !== 53) throw new Error('UDP only supported for DNS port 53');
-                        dnsWriter = createDnsStreamHandler(vlessResponseHeader, async (packet) => {
+                        dnsWriter = createDnsStreamHandlerNoHeader(async (packet) => {
                             await writer.write(packet);
                         });
-                        await dnsWriter.write(rawClientData);
+                        if (rawClientData.byteLength > 0) {
+                            await dnsWriter.write(rawClientData);
+                        }
                     } else {
-                        let sentHeader = false;
-                        const startTcp = async (targetHost) => {
+                        const connectTarget = async (targetHost) => {
                             let gotData = false;
-                            const sock = connect({ hostname: targetHost, port: portRemote });
-                            tcpWriter = sock.writable.getWriter();
-                            await tcpWriter.write(rawClientData);
+                            tcpSocket = connect({ hostname: targetHost, port: portRemote });
+                            tcpWriter = tcpSocket.writable.getWriter();
+                            if (rawClientData.byteLength > 0) {
+                                await tcpWriter.write(rawClientData);
+                            }
 
-                            const sockReader = sock.readable.getReader();
+                            const sockReader = tcpSocket.readable.getReader();
                             while (true) {
                                 const { value: resVal, done: resDone } = await sockReader.read();
                                 if (resDone) break;
                                 gotData = true;
-                                const dataToSend = sentHeader
-                                    ? resVal
-                                    : new Uint8Array([...vlessResponseHeader, ...resVal]);
-                                sentHeader = true;
-                                await writer.write(dataToSend);
+                                await writer.write(resVal);
                             }
                             return gotData;
                         };
@@ -543,15 +552,15 @@ async function vlessOverXhttpStreamHandler(request, activeProxyIP) {
                         (async () => {
                             let ok = false;
                             try {
-                                ok = await startTcp(addressRemote);
+                                ok = await connectTarget(addressRemote);
                             } catch (e) {}
 
                             if (!ok && activeProxyIP) {
                                 try {
-                                    await startTcp(activeProxyIP);
+                                    await connectTarget(activeProxyIP);
                                 } catch (e) {}
                             }
-                            writer.close().catch(() => {});
+                            try { await writer.close(); } catch (e) {}
                         })();
                     }
                 } else {
@@ -563,8 +572,7 @@ async function vlessOverXhttpStreamHandler(request, activeProxyIP) {
                 }
             }
         } catch (e) {
-            console.error('XHTTP Stream Error:', e);
-            writer.close().catch(() => {});
+            try { await writer.close(); } catch (err) {}
         }
     })();
 
@@ -577,6 +585,41 @@ async function vlessOverXhttpStreamHandler(request, activeProxyIP) {
         },
     });
 }
+
+function createDnsStreamHandlerNoHeader(onDnsResponse) {
+    const transformStream = new TransformStream({
+        transform(chunk, controller) {
+            for (let index = 0; index < chunk.byteLength;) {
+                if (index + 2 > chunk.byteLength) break;
+                const udpPacketLength = new DataView(chunk.buffer, chunk.byteOffset + index, 2).getUint16(0);
+                if (index + 2 + udpPacketLength > chunk.byteLength) break;
+                const udpData = chunk.slice(index + 2, index + 2 + udpPacketLength);
+                index += 2 + udpPacketLength;
+                controller.enqueue(udpData);
+            }
+        }
+    });
+
+    transformStream.readable.pipeTo(new WritableStream({
+        async write(dnsQuery) {
+            const dnsUrl = 'https://' + '1.1.1.1' + '/dns-query';
+            const resp = await fetch(dnsUrl, {
+                method: 'POST',
+                headers: { 'content-type': 'application/dns-message' },
+                body: dnsQuery,
+            });
+            const dnsResult = await resp.arrayBuffer();
+            const udpSize = dnsResult.byteLength;
+            const sizeBuf = new Uint8Array([(udpSize >> 8) & 0xff, udpSize & 0xff]);
+            const resultBytes = new Uint8Array(dnsResult);
+            await onDnsResponse(new Uint8Array([...sizeBuf, ...resultBytes]));
+        }
+    })).catch(() => {});
+
+    return transformStream.writable.getWriter();
+}
+
+
 
 /* ---------- HANDLER gRPC (+ RETRY + DNS) ---------- */
 
