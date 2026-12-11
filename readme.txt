@@ -82,3 +82,19 @@ ganti sesuai dengan nama repository milik anda.
 > "wrangler": "^4.169.0"
 > ulangi lagi deploy-nya.
 ====================================
+
+yang work hanya=
+> ws non tls
+> ws tls
+> grpc harus dgn willcard subdomain.
+>
+> xhttp tidak work
+> httpupgrade tidak work, terus kita alihkan ke jaringan ws ed=2560
+
+====================================
+
+untuk kentang clash apk, 
+config ambil yang=
+ws tls atau ws non tls
+
+====================================
