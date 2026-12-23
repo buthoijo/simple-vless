@@ -98,3 +98,15 @@ config ambil yang=
 ws tls atau ws non tls
 
 ====================================
+--------------------------------------
+jika memakai config buatan sendiri, masuk ke website worker anda,sdh tentu tidak bisa.
+
+di cloudflare harus bikin 2 website worker, misal worker web-config dan web worker simple vless.
+
+config dari web worker web-config untuk melihat web simple vless.
+
+config dari web simple vless untuk melihat web worker web-config
+
+begitu, harus di balik.
+
+--------------------------------------
