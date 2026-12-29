@@ -77,10 +77,20 @@ ganti sesuai dengan nama repository milik anda.
 ====================================
 
 > di package json, jika gagal deploy, lihat di log deploy, 
+
++ @cloudflare/workers-types@4.20260702.1 (v5.20261225.1 available)
+
++ wrangler@4.177.0
+
+> ubah pada bagian types workers= 
+@cloudflare/workers-types@5.20261225.1
+
 > wrangler terbaru versi berapa, 
-> misal= 4.69.0 lalu  ubah di package.json jadi
-> "wrangler": "^4.169.0"
+> misal= 4.177.0 lalu  ubah di package.json jadi=
+
+> "wrangler": "^4.177.0"
 > ulangi lagi deploy-nya.
+
 ====================================
 
 yang work hanya=
